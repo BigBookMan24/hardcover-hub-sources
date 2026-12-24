@@ -67,7 +67,7 @@ const HOME_SECTIONS: Array<{ id: string, title: string, sort: string, type: Home
 ]
 
 export const AtsuInfo: SourceInfo = {
-    version: '1.1.2',
+    version: '1.1.3',
     name: 'Atsu',
     icon: 'icon.png',
     author: 'Hardcover contributors',

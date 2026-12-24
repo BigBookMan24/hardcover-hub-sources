@@ -23,3 +23,4 @@ if (process.env.GITHUB_REPOSITORY || process.env.PAGES_BASE_URL) {
     assert(!html.includes('href="hardcover://'), 'Unconfigured local build must not install another repository')
 }
 console.log('Verified six-source hosting artifacts.')
+await import('./verify-atsu.mjs')

@@ -72,12 +72,14 @@ export interface AtsuMangaInfoResponse {
     }>
 }
 
+interface AtsuPage {
+    image: string
+    number?: number | string | null
+}
+
 export interface AtsuReadResponse {
     readChapter: {
-        pages: Array<{
-            image: string
-            number?: number
-        }>
+        pages: AtsuPage[]
     }
 }
 
@@ -177,10 +179,7 @@ export function parseChapterDetails(
     mangaId: string,
     chapterId: string
 ): ChapterDetails {
-    const pages = [...response.readChapter.pages]
-        .sort((left, right) => finiteNumber(left.number, 0) - finiteNumber(right.number, 0))
-        .map(page => assetURL(page.image))
-        .filter(Boolean)
+    const pages = orderedPageURLs(response.readChapter.pages)
 
     if (pages.length === 0) {
         throw new Error(`Atsu returned no pages for chapter ${chapterId}.`)
@@ -191,6 +190,38 @@ export function parseChapterDetails(
         mangaId,
         pages
     })
+}
+
+function orderedPageURLs(pages: AtsuPage[]): string[] {
+    // The reader uses the CDN for chapter images. Keep poster and banner URLs unchanged.
+    const entries = pages.filter(page => page.image).map(page => {
+        const url = assetURL(page.image)
+            .replace(/^https:\/\/atsu\.moe\/static\/pages\//i, 'https://cdn.atsu.moe/static/pages/')
+        const file = /^https:\/\/cdn\.atsu\.moe\/static\/pages\/([^/?#]+)\/(\d+)\.[a-z0-9]+(?:[?#].*)?$/i.exec(url)
+        return {
+            url,
+            directory: file?.[1],
+            index: file ? Number(file[2]) : NaN,
+            number: /^\d+$/.test(String(page.number)) ? Number(page.number) : NaN
+        }
+    })
+
+    // Atsu can number a shuffled response sequentially. Only trust the filenames
+    // when they form one complete zero- or one-based sequence in the same folder.
+    const directory = entries[0]?.directory
+    const indexes = new Set(entries.map(entry => entry.index))
+    const start = indexes.has(0) ? 0 : 1
+    if (directory && indexes.size === entries.length && entries.every(entry =>
+        entry.directory === directory &&
+        Number.isSafeInteger(entry.index) && entry.index >= start && entry.index < start + entries.length
+    )) {
+        entries.sort((a, b) => a.index - b.index)
+    } else if (entries.every(entry => Number.isSafeInteger(entry.number)) &&
+        new Set(entries.map(entry => entry.number)).size === entries.length) {
+        entries.sort((a, b) => a.number - b.number)
+    }
+    // Ambiguous metadata is safer in source order than with missing numbers moved to the front.
+    return entries.map(entry => entry.url)
 }
 
 function assetURL(value: string): string {

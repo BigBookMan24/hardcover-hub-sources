@@ -69,6 +69,10 @@ deployment and does not need a personal access token or a `gh-pages` branch.
 ## Status and limits
 
 - TypeScript, bundle validation, and synthetic parser/error tests pass.
+- Atsu 1.1.3 uses the reader's image host and checks for a complete set of numbered
+  page files before sorting. Offline tests cover both ordered and shuffled lists.
+  In an iPhone Air simulator, all 92 pages of *Return of the Blossoming Blade*
+  chapters 80–85 loaded and matched the website's order and image dimensions.
 - Captured public HTML tests previously verified MangaBuddy search, metadata,
   112 chapters and 18 page URLs; MangaKatana search, metadata, 700 chapters and
   60 page URLs. These were sampled titles, not full-site audits.
