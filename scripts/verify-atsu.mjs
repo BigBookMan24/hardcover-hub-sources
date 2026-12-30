@@ -7,6 +7,7 @@ const identity = value => value
 globalThis.App = {
     createRequest: identity,
     createRequestManager: () => ({ schedule: async () => { throw Error('Unexpected request') } }),
+    createChapter: identity,
     createChapterDetails: identity,
     createMangaInfo: identity,
     createSourceManga: identity
@@ -79,3 +80,54 @@ source.requestManager.schedule = async () => ({
 })
 assert.equal((await source.getMangaDetails('test')).mangaInfo.image, 'https://atsu.moe/static/posters/cover.webp')
 console.log('Verified Atsu chapters 80–85, fallback ordering, image hosts and cover handling.')
+
+// Mock time and the request manager so no real reader requests are needed.
+const success = { status: 200, data: { readChapter: { pages: [{ image: images[0] }] } } }
+const clock = Date.now
+try {
+    const start = Date.UTC(2026, 11, 30)
+    let now = start
+    Date.now = () => now
+    for (const [headers, delay] of [
+        [{}, 60],
+        [{ 'Retry-After': 'invalid' }, 60],
+        [{ 'rEtRy-AfTeR': ['15'] }, 15],
+        [{ 'retry-after': new Date(start + 120000).toUTCString() }, 120]
+    ]) {
+        now = start
+        const reader = new Atsu()
+        let reads = 0
+        reader.requestManager.schedule = async request => {
+            const url = new URL(request.url)
+            if (url.pathname === '/api/manga/allChapters') {
+                return { status: 200, data: { chapters: [{ id: 'a', number: 1 }] } }
+            }
+            assert.equal(url.pathname, '/api/read/chapter')
+            return ++reads === 1 ? { status: 429, headers } : success
+        }
+        const limited = new RegExp(`HTTP 429.*Wait ${delay} seconds`)
+        await Promise.all(['a', 'a', 'b'].map(id =>
+            assert.rejects(reader.getChapterDetails('title', id), limited)))
+        assert.equal((await reader.getChapters('title')).length, 1, 'Chapter listings stay available')
+        now += delay * 1000 - 1
+        await assert.rejects(reader.getChapterDetails('other', 'c'), /HTTP 429.*Wait 1 second/)
+        assert.equal(reads, 1, 'Queued and repeated reads must not hit the rate-limited endpoint')
+        now++
+        const [first, duplicate, other] = await Promise.all(['title', 'title', 'other'].map(
+            title => reader.getChapterDetails(title, 'a')))
+        assert.deepEqual(first, duplicate)
+        assert.equal(other.mangaId, 'other')
+        assert.equal(reads, 3, 'Only concurrent reads of the same title and chapter are shared')
+        await reader.getChapterDetails('title', 'a')
+        assert.equal(reads, 4, 'Explicit refresh must get fresh image links')
+    }
+} finally {
+    Date.now = clock
+}
+
+const recovery = new Atsu()
+recovery.requestManager.schedule = async () => { throw Error('Network interrupted') }
+await assert.rejects(recovery.getChapterDetails('title', 'a'), /Network interrupted/)
+recovery.requestManager.schedule = async () => success
+assert.deepEqual((await recovery.getChapterDetails('title', 'a')).pages, [images[0]])
+console.log('Verified Atsu chapter request sharing, HTTP 429 cooldowns and recovery.')

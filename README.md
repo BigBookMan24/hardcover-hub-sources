@@ -69,6 +69,10 @@ deployment and does not need a personal access token or a `gh-pages` branch.
 ## Status and limits
 
 - TypeScript, bundle validation, and synthetic parser/error tests pass.
+- Atsu 1.1.4 loads one chapter page list at a time and shares duplicate requests.
+  After HTTP 429 it pauses chapter requests for the server's requested delay
+  or one minute if no usable delay is supplied. Search and chapter listings
+  remain available. Retry the chapter after the pause.
 - Atsu 1.1.3 uses the reader's image host and checks for a complete set of numbered
   page files before sorting. Offline tests cover both ordered and shuffled lists.
   In an iPhone Air simulator, all 92 pages of *Return of the Blossoming Blade*

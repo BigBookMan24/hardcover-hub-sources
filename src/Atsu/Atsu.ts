@@ -39,6 +39,7 @@ import {
 
 const ATSU_DOMAIN = 'https://atsu.moe'
 const SEARCH_PATH = '/collections/manga/documents/search'
+const CHAPTER_PATH = '/api/read/chapter'
 const PAGE_SIZE = 30
 const CONTENT_FILTER = 'hidden:=false&&isAdult:=false&&mbContentRating:=[Safe,Suggestive]'
 
@@ -67,7 +68,7 @@ const HOME_SECTIONS: Array<{ id: string, title: string, sort: string, type: Home
 ]
 
 export const AtsuInfo: SourceInfo = {
-    version: '1.1.3',
+    version: '1.1.4',
     name: 'Atsu',
     icon: 'icon.png',
     author: 'Hardcover contributors',
@@ -80,6 +81,10 @@ export const AtsuInfo: SourceInfo = {
 }
 
 export class Atsu implements SearchResultsProviding, MangaProviding, ChapterProviding, HomePageSectionsProviding {
+    private chapterQueue: Promise<void> = Promise.resolve()
+    private pendingChapters = new Map<string, Promise<ChapterDetails>>()
+    private chapterRetryAt = 0
+
     requestManager = App.createRequestManager({
         requestsPerSecond: 4,
         requestTimeout: 20000,
@@ -115,15 +120,27 @@ export class Atsu implements SearchResultsProviding, MangaProviding, ChapterProv
         return chapters
     }
 
-    async getChapterDetails(mangaId: string, chapterId: string): Promise<ChapterDetails> {
-        const response = await this.get(
-            `/api/read/chapter?mangaId=${encodeURIComponent(mangaId)}&chapterId=${encodeURIComponent(chapterId)}`
-        )
-        return parseChapterDetails(
-            parseJSON<AtsuReadResponse>(response.data),
-            mangaId,
-            chapterId
-        )
+    getChapterDetails(mangaId: string, chapterId: string): Promise<ChapterDetails> {
+        const path = `${CHAPTER_PATH}?mangaId=${encodeURIComponent(mangaId)}&chapterId=${encodeURIComponent(chapterId)}`
+        const pending = this.pendingChapters.get(path)
+        if (pending) return pending
+
+        // Share simultaneous reads, but allow a fresh request for expired page URLs.
+        const operation = this.chapterQueue.then(async () => {
+            // A previous chapter can have been rate limited while this one waited.
+            if (Date.now() < this.chapterRetryAt) throw this.chapterRateLimitError()
+            const response = await this.get(path)
+            return parseChapterDetails(parseJSON<AtsuReadResponse>(response.data), mangaId, chapterId)
+        })
+        const finish = () => { this.pendingChapters.delete(path) }
+        this.pendingChapters.set(path, operation)
+        this.chapterQueue = operation.then(finish, finish)
+        return operation
+    }
+
+    private chapterRateLimitError(): Error {
+        const seconds = Math.max(1, Math.ceil((this.chapterRetryAt - Date.now()) / 1000))
+        return new Error(`Atsu returned HTTP 429. Wait ${seconds} ${seconds === 1 ? 'second' : 'seconds'} before trying again.`)
     }
 
     async getHomePageSections(sectionCallback: (section: HomeSection) => void): Promise<void> {
@@ -257,6 +274,15 @@ export class Atsu implements SearchResultsProviding, MangaProviding, ChapterProv
             method: 'GET'
         })
         const response = await this.requestManager.schedule(request, 1)
+        if (response.status === 429 && relativeURL.startsWith(CHAPTER_PATH + '?')) {
+            const header = Object.entries(response.headers ?? {})
+                .find(([name]) => name.toLowerCase() === 'retry-after')?.[1]
+            const value = String(Array.isArray(header) ? header[0] : header ?? '').trim()
+            const now = Date.now()
+            const retryAt = /^\d+$/.test(value) ? now + Number(value) * 1000 : Date.parse(value)
+            this.chapterRetryAt = Number.isFinite(retryAt) && retryAt > now ? retryAt : now + 60_000
+            throw this.chapterRateLimitError()
+        }
         if (response.status < 200 || response.status >= 300) {
             throw new Error(`Atsu request failed with HTTP ${response.status}.`)
         }
